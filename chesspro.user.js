@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Chesspro Made by acel
 // @namespace    https://acel.local/chesspro
-// @version      1.1.5
-// @description  UI simpel dengan 4 mode (Saran, Auto Play, Auto Lose, Custom Win/Lose acak), Auto New Game, Move Badge khusus langkah sendiri di papan, Promosi cepat prioritas Menteri, 3 engine, Elo per-engine, Top 3 moves + % + arrow badge, & Auto-Save di Chess.com
+// @version      1.1.7
+// @description  UI simpel dengan 4 mode (Saran, Auto Play, Auto Lose, Custom Win/Lose acak), Auto New Game, Move Badge khusus langkah sendiri di papan, Promosi cepat prioritas Menteri, 3 engine, Elo per-engine, Top 3 moves + % + arrow badge stabil, & Auto-Save di Chess.com
 // @author       acel
 // @match        *://www.chess.com/*
 // @match        *://chess.com/*
@@ -42,9 +42,18 @@
     k: 0
   };
 
+  function safeInt(val, fallback, min, max) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    const rounded = Math.round(n);
+    if (typeof min === 'number' && rounded < min) return min;
+    if (typeof max === 'number' && rounded > max) return max;
+    return rounded;
+  }
+
   function generateShuffledCustomQueue(wins, losses) {
-    const w = Math.max(0, Math.min(20, parseInt(wins, 10) || 0));
-    const l = Math.max(0, Math.min(20, parseInt(losses, 10) || 0));
+    const w = safeInt(wins, 0, 0, 20);
+    const l = safeInt(losses, 0, 0, 20);
     const total = Math.max(1, w + l);
     const arr = [];
     for (let i = 0; i < w; i++) arr.push('autoplay');
@@ -77,16 +86,22 @@
   function saveStateToStorage() {
     const payload = {
       engine: state.engine,
-      engineElos: state.engineElos,
-      loseEloCap: state.loseEloCap,
+      engineElos: {
+        stockfish: safeInt(state.engineElos?.stockfish, 1600, 800, 4000),
+        lc0: safeInt(state.engineElos?.lc0, 1600, 800, 4000),
+        komodo: safeInt(state.engineElos?.komodo, 1600, 800, 4000)
+      },
+      loseEloCap: safeInt(state.loseEloCap, 800, 400, 800),
       mode: state.mode,
       pace: state.pace,
-      lastRandomDelaySec: state.lastRandomDelaySec,
-      customWins: state.customWins,
-      customLosses: state.customLosses,
+      lastRandomDelaySec: Number.isFinite(Number(state.lastRandomDelaySec))
+        ? Number(state.lastRandomDelaySec)
+        : 2.0,
+      customWins: safeInt(state.customWins, 4, 0, 20),
+      customLosses: safeInt(state.customLosses, 3, 0, 20),
       customQueue: state.customQueue,
-      customIndex: state.customIndex,
-      minimized: state.minimized,
+      customIndex: safeInt(state.customIndex, 0, 0, 100),
+      minimized: !!state.minimized,
       panelPos: state.panelPos
     };
 
@@ -100,8 +115,8 @@
   }
 
   const saved = loadRawStorage() || {};
-  const initWins = Math.max(0, Math.min(20, parseInt(saved.customWins, 10) ?? 4));
-  const initLosses = Math.max(0, Math.min(20, parseInt(saved.customLosses, 10) ?? 3));
+  const initWins = safeInt(saved.customWins, 4, 0, 20);
+  const initLosses = safeInt(saved.customLosses, 3, 0, 20);
   const initQueue =
     Array.isArray(saved.customQueue) && saved.customQueue.length > 0
       ? saved.customQueue.filter((x) => x === 'autoplay' || x === 'autolose')
@@ -111,36 +126,40 @@
   const validModes = ['saran', 'autoplay', 'autolose', 'custom'];
   const validPaces = ['bullet', 'blitz', 'rapid'];
 
+  const savedPos =
+    saved.panelPos &&
+    Number.isFinite(Number(saved.panelPos.left)) &&
+    Number.isFinite(Number(saved.panelPos.top))
+      ? { left: Math.round(Number(saved.panelPos.left)), top: Math.round(Number(saved.panelPos.top)) }
+      : null;
+
   const state = {
     engine: validEngines.includes(saved.engine) ? saved.engine : 'stockfish',
     engineElos: {
-      stockfish: Math.max(800, Math.min(4000, parseInt(saved.engineElos?.stockfish, 10) || 1600)),
-      lc0: Math.max(800, Math.min(4000, parseInt(saved.engineElos?.lc0, 10) || 1600)),
-      komodo: Math.max(800, Math.min(4000, parseInt(saved.engineElos?.komodo, 10) || 1600))
+      stockfish: safeInt(saved.engineElos?.stockfish, 1600, 800, 4000),
+      lc0: safeInt(saved.engineElos?.lc0, 1600, 800, 4000),
+      komodo: safeInt(saved.engineElos?.komodo, 1600, 800, 4000)
     },
-    loseEloCap: Math.max(400, Math.min(800, parseInt(saved.loseEloCap, 10) || 800)),
+    loseEloCap: safeInt(saved.loseEloCap, 800, 400, 800),
     mode: validModes.includes(saved.mode) ? saved.mode : 'saran',
     pace: validPaces.includes(saved.pace) ? saved.pace : 'blitz',
-    lastRandomDelaySec:
-      typeof saved.lastRandomDelaySec === 'number' && !Number.isNaN(saved.lastRandomDelaySec)
-        ? saved.lastRandomDelaySec
-        : 2.0,
+    lastRandomDelaySec: Number.isFinite(Number(saved.lastRandomDelaySec))
+      ? Number(saved.lastRandomDelaySec)
+      : 2.0,
 
     customWins: initWins,
     customLosses: initLosses,
     customQueue: initQueue.length > 0 ? initQueue : generateShuffledCustomQueue(initWins, initLosses),
-    customIndex: Math.max(0, Math.min(Math.max(0, initQueue.length - 1), parseInt(saved.customIndex, 10) || 0)),
+    customIndex: safeInt(saved.customIndex, 0, 0, Math.max(0, initQueue.length - 1)),
     gameOverHandled: false,
     lastNewGameClickAt: 0,
     lastGameUrl: window.location.href,
 
     minimized: !!saved.minimized,
-    panelPos:
-      saved.panelPos && typeof saved.panelPos.left === 'number' && typeof saved.panelPos.top === 'number'
-        ? { left: saved.panelPos.left, top: saved.panelPos.top }
-        : null,
+    panelPos: savedPos,
 
     thinking: false,
+    isFastEvalRunning: false,
     thinkStartedAt: 0,
     lastFen: '',
     bestMove: '',
@@ -155,7 +174,8 @@
     prevMyWinProb: null,
     prevMyMaterialDiff: null,
     lastPlayedMoveInfo: null,
-    moveBadgeEvaluating: false
+    moveBadgeEvaluating: false,
+    lastOverlaySignature: ''
   };
 
   function getActiveActionMode() {
@@ -192,8 +212,7 @@
     const toRank = toSq[1];
 
     if (clean.length === 5) {
-      const promoChar = clean[4];
-      if (promoChar !== 'q') {
+      if (clean[4] !== 'q') {
         return `${fromSq}${toSq}q`;
       }
       return clean;
@@ -218,18 +237,23 @@
 
   function getCurrentElo() {
     if (isLoseExecutionMode()) {
-      return Math.min(state.engineElos[state.engine] ?? 1600, state.loseEloCap);
+      const cap = safeInt(state.loseEloCap, 800, 400, 800);
+      const engVal = safeInt(state.engineElos?.[state.engine], cap, 400, 4000);
+      return Math.min(engVal, cap);
     }
-    return state.engineElos[state.engine] ?? 1600;
+    return safeInt(state.engineElos?.[state.engine], 1600, 800, 4000);
   }
 
   function setCurrentElo(val) {
     if (isLoseExecutionMode()) {
-      state.loseEloCap = Math.max(400, Math.min(800, val));
+      state.loseEloCap = safeInt(val, 800, 400, 800);
       saveStateToStorage();
       return;
     }
-    state.engineElos[state.engine] = Math.max(800, Math.min(4000, val));
+    if (!state.engineElos || typeof state.engineElos !== 'object') {
+      state.engineElos = { stockfish: 1600, lc0: 1600, komodo: 1600 };
+    }
+    state.engineElos[state.engine] = safeInt(val, 1600, 800, 4000);
     saveStateToStorage();
   }
 
@@ -240,7 +264,7 @@
   }
 
   function cpToWinProb(cp) {
-    const clamped = Math.max(-1500, Math.min(1500, cp));
+    const clamped = Math.max(-1500, Math.min(1500, Number.isFinite(Number(cp)) ? Number(cp) : 0));
     return 1 / (1 + Math.exp(-0.00368208 * clamped));
   }
 
@@ -309,7 +333,13 @@
           disappeared.push({ sq, piece: o.toLowerCase(), r, c });
         }
         if (nColor === moverColor) {
-          appearedOrChanged.push({ sq, piece: n.toLowerCase(), r, c, promo: o && o.toLowerCase() !== n.toLowerCase() });
+          appearedOrChanged.push({
+            sq,
+            piece: n.toLowerCase(),
+            r,
+            c,
+            promo: o && o.toLowerCase() !== n.toLowerCase()
+          });
         }
       }
     }
@@ -329,13 +359,12 @@
       }
     }
 
-    const fromObj = disappeared.find((d) =>
-      appearedOrChanged.some((a) => a.piece === d.piece || a.promo)
-    ) || disappeared[0];
+    const fromObj =
+      disappeared.find((d) => appearedOrChanged.some((a) => a.piece === d.piece || a.promo)) ||
+      disappeared[0];
 
-    const toObj = appearedOrChanged.find((a) =>
-      a.piece === fromObj.piece || a.promo
-    ) || appearedOrChanged[0];
+    const toObj =
+      appearedOrChanged.find((a) => a.piece === fromObj.piece || a.promo) || appearedOrChanged[0];
 
     const promoSuffix = toObj.promo ? toObj.piece : '';
     return {
@@ -482,6 +511,7 @@
     sfWorker.onerror = (err) => {
       console.error('[Chesspro acel] Worker error:', err);
       state.thinking = false;
+      state.isFastEvalRunning = false;
       state.moveBadgeEvaluating = false;
       setStatus('Error worker');
     };
@@ -489,7 +519,6 @@
     sfWorker.postMessage('isready');
   }
 
-  // --- 1. INISIALISASI STOCKFISH WEB WORKER ---
   async function initStockfish() {
     if (sfWorker) return;
     setStatus('Memuat engine...');
@@ -619,6 +648,21 @@
       const parts = line.split(/\s+/);
       const rawBest = (parts[1] || '').toLowerCase();
       const top3 = computeTop3WithPercentages(candidateMoves, rawBest);
+      const bestCp = typeof top3[0]?.rawScore === 'number' ? top3[0].rawScore : 0;
+
+      const wasFastEval = state.isFastEvalRunning;
+      state.thinking = false;
+      state.isFastEvalRunning = false;
+
+      if (wasFastEval) {
+        if (pendingResolver) {
+          const r = pendingResolver;
+          pendingResolver = null;
+          r({ bestMove: rawBest, topMoves: top3, bestCp });
+        }
+        return;
+      }
+
       state.topMoves = top3;
 
       const chosen =
@@ -626,18 +670,16 @@
           ? pickLongLossMove(top3, rawBest)
           : pickMoveByEngineAndElo(rawBest, top3);
 
-      const bestCp = typeof top3[0]?.rawScore === 'number' ? top3[0].rawScore : 0;
       const board = getBoardEl();
       const normalizedBest = normalizePromotionMove(chosen.move, board);
 
-      state.thinking = false;
       state.bestMove = normalizedBest;
       state.lastRawScoreCp = bestCp;
       if (chosen.scoreStr) state.evalText = chosen.scoreStr;
 
       updateReadout();
       renderTop3Panel();
-      renderBoardOverlays(top3, state.bestMove);
+      renderBoardOverlays(top3, state.bestMove, true);
 
       if (pendingResolver) {
         const r = pendingResolver;
@@ -729,6 +771,7 @@
       }
       candidateMoves = [];
       state.thinking = true;
+      state.isFastEvalRunning = fastEval;
       state.thinkStartedAt = Date.now();
       pendingResolver = resolve;
       if (!fastEval) {
@@ -738,6 +781,7 @@
       const guardTimer = setTimeout(() => {
         if (state.thinking && pendingResolver === resolve) {
           state.thinking = false;
+          state.isFastEvalRunning = false;
           pendingResolver = null;
           setStatus('Siap');
           resolve({ bestMove: '', topMoves: [], bestCp: 0 });
@@ -774,7 +818,6 @@
     });
   }
 
-  // --- CUSTOM WIN / LOSE RANDOM QUEUE & AUTO NEW GAME ---
   function shuffleCustomQueue() {
     state.customQueue = generateShuffledCustomQueue(state.customWins, state.customLosses);
     state.customIndex = 0;
@@ -901,6 +944,9 @@
       state.prevMyWinProb = null;
       state.prevMyMaterialDiff = null;
       state.lastPlayedMoveInfo = null;
+      state.topMoves = [];
+      state.bestMove = '';
+      renderBoardOverlays([], '', true);
       return false;
     }
 
@@ -914,7 +960,6 @@
     return !!findNewGameButton();
   }
 
-  // --- 2. DETEKSI PAPAN, WARNA PEMAIN, GILIRAN & EKSEKUSI LANGKAH ---
   function getBoardEl() {
     return (
       document.querySelector('wc-chess-board') ||
@@ -1077,16 +1122,53 @@
   function clearBoardOverlays() {
     const oldOverlay = document.getElementById('chesspro-acel-overlay');
     if (oldOverlay) oldOverlay.remove();
+    state.lastOverlaySignature = '';
   }
 
-  function renderBoardOverlays(top3List, activeMove) {
-    clearBoardOverlays();
+  function renderBoardOverlays(top3List, activeMove, forceRedraw = false) {
     const board = getBoardEl();
-    if (!board) return;
+    if (!board) {
+      clearBoardOverlays();
+      return;
+    }
+
+    const rect = board.getBoundingClientRect();
+    if (rect.width < 20 || rect.height < 20) {
+      clearBoardOverlays();
+      return;
+    }
 
     const hasArrows = Array.isArray(top3List) && top3List.length > 0;
     const hasBadge = !!(state.lastPlayedMoveInfo && state.lastPlayedMoveInfo.toSq);
-    if (!hasArrows && !hasBadge) return;
+    if (!hasArrows && !hasBadge) {
+      clearBoardOverlays();
+      return;
+    }
+
+    const isFlipped =
+      board.classList.contains('flipped') ||
+      board.hasAttribute('flipped') ||
+      !!document.querySelector('.board-flipped');
+
+    const sig = JSON.stringify({
+      l: Math.round(rect.left),
+      t: Math.round(rect.top),
+      w: Math.round(rect.width),
+      h: Math.round(rect.height),
+      f: isFlipped ? 1 : 0,
+      lose: isLoseExecutionMode() ? 1 : 0,
+      act: activeMove || '',
+      arrows: hasArrows ? top3List.map((m) => `${m.rank}:${m.move}`) : [],
+      badge: hasBadge ? `${state.lastPlayedMoveInfo.toSq}:${state.lastPlayedMoveInfo.symbol}` : ''
+    });
+
+    const existingSvg = document.getElementById('chesspro-acel-overlay');
+    if (!forceRedraw && existingSvg && existingSvg.isConnected && state.lastOverlaySignature === sig) {
+      return;
+    }
+
+    if (existingSvg) existingSvg.remove();
+    state.lastOverlaySignature = sig;
 
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.id = 'chesspro-acel-overlay';
@@ -1143,8 +1225,7 @@
 
         const fromSq = mv.slice(0, 2);
         const toSq = mv.slice(2, 4);
-        const pieceColor = getPieceColorAtSquare(board, fromSq);
-        if (!pieceColor) return;
+        if (!/^[a-h][1-8]$/.test(fromSq) || !/^[a-h][1-8]$/.test(toSq)) return;
 
         const c1 = squareToCoords(board, fromSq);
         const c2 = squareToCoords(board, toSq);
@@ -1319,7 +1400,7 @@
     const toSq = finalMove.slice(2, 4);
     const pieceColor = getPieceColorAtSquare(board, fromSq);
 
-    if (pieceColor !== myColor) {
+    if (pieceColor && pieceColor !== myColor) {
       setStatus('Bukan bidak sendiri');
       state.lastFen = '';
       return;
@@ -1409,8 +1490,9 @@
     }
   }
 
-  // --- 3. LOOP PEMANTAU POSISI ---
   async function tickBoard() {
+    renderBoardOverlays(state.topMoves, state.bestMove);
+
     if (isGameFinishedOnPage()) {
       clearTimeout(state.autoTimer);
       if (triggerAutoNewGameIfNeeded()) {
@@ -1426,18 +1508,16 @@
 
     if (state.thinking && Date.now() - state.thinkStartedAt > 5000) {
       state.thinking = false;
+      state.isFastEvalRunning = false;
     }
 
     const posInfo = extractFenFromBoard(board);
     const { fen, turn, myColor } = posInfo;
     if (!fen || state.thinking || state.moveBadgeEvaluating) return;
 
-    // Jika sebelumnya ada langkah kita (`prevMyFenForMove`) dan papan berubah:
-    // cek apakah bidak milik `myColor` yang bergerak; jika iya, nilai langkah kita.
     if (state.prevMyFenForMove && state.prevMyFenForMove !== fen) {
       const evaluatedMine = await evaluateMyPlayedMoveForBoardBadge(fen, turn, myColor);
       if (!evaluatedMine && turn === myColor) {
-        // Posisi berubah tapi bukan langkah milik kita -> reset snapshot lama agar tidak nyangkut
         state.prevMyFenForMove = '';
       }
     }
@@ -1490,7 +1570,6 @@
     }
   }
 
-  // --- 4. MOD MENU UI SIMPEL ---
   let syncEngineUi = () => {};
   let syncModeUi = () => {};
   let syncEloUi = () => {};
@@ -1698,21 +1777,19 @@
 
     syncEloUi = function () {
       const isLose = isLoseExecutionMode();
-      if (isLose) {
-        eloSlider.min = '400';
-        eloSlider.max = '800';
-        eloSlider.step = '25';
-      } else {
-        eloSlider.min = '800';
-        eloSlider.max = '4000';
-        eloSlider.step = '25';
-      }
-      const current = getCurrentElo();
+      const minElo = isLose ? 400 : 800;
+      const maxElo = isLose ? 800 : 4000;
+
+      eloSlider.min = String(minElo);
+      eloSlider.max = String(maxElo);
+      eloSlider.step = '25';
+
+      const safeCurrent = safeInt(getCurrentElo(), isLose ? 800 : 1600, minElo, maxElo);
       eloLabel.textContent = isLose
         ? `${engineNames[state.engine]} Lose Elo`
         : `${engineNames[state.engine]} Elo`;
-      eloSlider.value = String(current);
-      eloVal.textContent = String(current);
+      eloSlider.value = String(safeCurrent);
+      eloVal.textContent = String(safeCurrent);
     };
 
     engBtns.forEach((btn) => {
@@ -1728,8 +1805,11 @@
 
     let eloDebounce = null;
     eloSlider.addEventListener('input', () => {
-      setCurrentElo(parseInt(eloSlider.value, 10));
-      eloVal.textContent = String(getCurrentElo());
+      const parsed = safeInt(eloSlider.value, isLoseExecutionMode() ? 800 : 1600);
+      setCurrentElo(parsed);
+      const current = getCurrentElo();
+      eloSlider.value = String(current);
+      eloVal.textContent = String(current);
       applyEloAndEngineOptions();
       clearTimeout(eloDebounce);
       eloDebounce = setTimeout(() => {
@@ -1798,6 +1878,7 @@
       if (!isAutoExecutionMode()) clearTimeout(state.autoTimer);
       syncCustomBox();
       syncEloUi();
+      renderBoardOverlays(state.topMoves, state.bestMove, true);
     };
 
     modeBtns.forEach((btn) => {
@@ -1815,8 +1896,8 @@
     });
 
     function onCustomWLChange() {
-      let w = Math.max(0, Math.min(20, parseInt(customWInput.value, 10) || 0));
-      let l = Math.max(0, Math.min(20, parseInt(customLInput.value, 10) || 0));
+      let w = safeInt(customWInput.value, 0, 0, 20);
+      let l = safeInt(customLInput.value, 0, 0, 20);
       if (w === 0 && l === 0) w = 1;
       state.customWins = w;
       state.customLosses = l;
@@ -1870,7 +1951,10 @@
   function syncPaceInfoUi() {
     const el = document.getElementById('cp-pace-last');
     if (el) {
-      el.textContent = `Last delay: ${state.lastRandomDelaySec.toFixed(1)}s`;
+      const delayVal = Number.isFinite(Number(state.lastRandomDelaySec))
+        ? Number(state.lastRandomDelaySec)
+        : 2.0;
+      el.textContent = `Last delay: ${delayVal.toFixed(1)}s`;
     }
   }
 
@@ -1943,7 +2027,7 @@
         if (found && found.scoreStr) state.evalText = found.scoreStr;
         updateReadout();
         renderTop3Panel();
-        renderBoardOverlays(state.topMoves, state.bestMove);
+        renderBoardOverlays(state.topMoves, state.bestMove, true);
         setStatus(`Dipilih: ${picked}`);
       });
     });
@@ -1961,7 +2045,10 @@
     if (evalEl) evalEl.textContent = state.evalText || '-';
   }
 
+  window.addEventListener('scroll', () => renderBoardOverlays(state.topMoves, state.bestMove), { passive: true });
+  window.addEventListener('resize', () => renderBoardOverlays(state.topMoves, state.bestMove));
+
   buildModMenu();
   initStockfish();
-  setInterval(tickBoard, 700);
+  setInterval(tickBoard, 500);
 })();
